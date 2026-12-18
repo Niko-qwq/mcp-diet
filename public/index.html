@@ -1,1 +1,312 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><title>MCP-Diet</title><main>MCP-Diet · Interface pending Neon integration.</main></html>
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>MCP-Diet — MCP Tool Token-Tax Benchmark, Poisoning Scanner &amp; Schema Trimmer</title>
+    <meta
+      name="description"
+      content="Audit MCP server tool schemas for hidden context token tax and prompt-injection poisoning, trim bloated JSON safely, browse 30 popular MCP benchmarks, or call the x402 Solana USDC API."
+    />
+    <link rel="canonical" href="https://aai.wwxx.uk/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://aai.wwxx.uk/" />
+    <meta property="og:site_name" content="MCP-Diet" />
+    <meta property="og:title" content="MCP-Diet — Cut Your MCP Context Token Tax &amp; Scan Tool Poisoning" />
+    <meta
+      property="og:description"
+      content="Paste any MCP tools/list JSON to measure per-turn token cost, detect hidden prompt injections, and trim bloated schemas. Includes 30 server benchmarks and a native x402 Solana USDC API."
+    />
+    <meta name="twitter:card" content="summary" />
+    <meta name="twitter:title" content="MCP-Diet — MCP Token-Tax Analyzer &amp; x402 API" />
+    <meta
+      name="twitter:description"
+      content="Free MCP schema token-tax auditor, tool-poisoning scanner, and lossless trimmer, plus pay-per-call x402 Solana USDC endpoints."
+    />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "MCP-Diet",
+        "url": "https://aai.wwxx.uk/",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "Web",
+        "isAccessibleForFree": true,
+        "description": "MCP tool schema token-tax analyzer, prompt-injection scanner, and lossless schema trimmer with 30 reference server benchmarks and x402 Solana USDC APIs.",
+        "offers": {
+          "@type": "Offer",
+          "price": "0.002",
+          "priceCurrency": "USD"
+        }
+      }
+    </script>
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="shell topbar-inner">
+        <a class="brand" href="/">
+          <span class="brand-badge" aria-hidden="true">MD</span>
+          <span class="brand-title">MCP-Diet</span>
+          <span class="brand-pill">30 Server Benchmarks · x402</span>
+        </a>
+        <nav class="nav" aria-label="Primary">
+          <a href="#analyzer">Analyzer</a>
+          <a href="#leaderboard">30 Benchmarks</a>
+          <a href="#api">x402 API</a>
+          <a href="/.well-known/x402.json">x402.json</a>
+          <a href="/openapi.json">OpenAPI</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="shell">
+      <section class="hero" id="analyzer">
+        <div class="hero-grid">
+          <div>
+            <p class="status-pill">
+              <span class="dot" id="health-dot" aria-hidden="true"></span>
+              <span id="health-text">Checking PayAI Solana x402 facilitator…</span>
+            </p>
+            <h1>Stop paying an invisible token tax on every MCP turn.</h1>
+            <p class="lead">
+              Every connected MCP server injects its full tool JSON into your prompt on every single turn.
+              Paste a <code>tools/list</code> payload below to inspect token hogs, catch hidden
+              <strong>tool poisoning</strong>, and export a slimmer schema — free in your browser or via
+              <strong>x402 Solana USDC</strong>.
+            </p>
+          </div>
+          <aside class="nutrition-card" aria-label="Quick summary">
+            <div class="nutrition-head">CONTEXT FACTS</div>
+            <div class="nutrition-row"><span>Input formats</span><strong>MCP · JSON-RPC · OpenAI</strong></div>
+            <div class="nutrition-row"><span>Security checks</span><strong>7 Poisoning + Bidi Rules</strong></div>
+            <div class="nutrition-row"><span>Audit API</span><strong>$0.002 USDC (x402)</strong></div>
+            <div class="nutrition-row"><span>Diet API</span><strong>$0.005 USDC (x402)</strong></div>
+          </aside>
+        </div>
+
+        <form class="composer" id="diet-form">
+          <div class="composer-bar">
+            <div class="presets">
+              <span>Load sample:</span>
+              <button type="button" class="chip" data-slug="github">GitHub</button>
+              <button type="button" class="chip" data-slug="playwright">Playwright</button>
+              <button type="button" class="chip" data-slug="notion">Notion</button>
+              <button type="button" class="chip" data-slug="slack">Slack</button>
+              <button type="button" class="chip chip-danger" id="btn-poison-demo">Poisoned Tool Demo</button>
+            </div>
+            <div class="mode-group" role="group" aria-label="Diet mode">
+              <label class="mode-opt">
+                <input type="radio" name="mode" value="safe" checked />
+                <span>Safe (Lossless)</span>
+              </label>
+              <label class="mode-opt">
+                <input type="radio" name="mode" value="aggressive" />
+                <span>Aggressive</span>
+              </label>
+            </div>
+          </div>
+
+          <label class="sr-only" for="schema-input">MCP tools/list JSON</label>
+          <textarea
+            id="schema-input"
+            rows="9"
+            spellcheck="false"
+            placeholder='Paste MCP tools/list JSON here, e.g. {"tools":[{"name":"search_issues","description":"...","inputSchema":{"type":"object","properties":{...}}}]}'
+          ></textarea>
+
+          <div class="composer-foot">
+            <span class="hint">Free preview · up to 1 MiB · 30 req/hr · zero payload storage</span>
+            <div class="composer-actions">
+              <button type="button" class="btn-ghost" id="btn-clear">Clear</button>
+              <button type="submit" class="btn-primary" id="btn-analyze">Run Audit &amp; Diet</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="error-box" id="error-box" role="alert" hidden></div>
+
+        <section class="kpi-grid" aria-label="Audit metrics">
+          <article class="kpi">
+            <span class="kpi-label">Tools Scanned</span>
+            <strong class="kpi-val" id="kpi-tools">—</strong>
+            <span class="kpi-sub" id="kpi-bytes">bytes total</span>
+          </article>
+          <article class="kpi">
+            <span class="kpi-label">Before Diet</span>
+            <strong class="kpi-val" id="kpi-before">—</strong>
+            <span class="kpi-sub" id="kpi-split">desc vs schema split</span>
+          </article>
+          <article class="kpi kpi-save">
+            <span class="kpi-label">After Diet</span>
+            <strong class="kpi-val" id="kpi-after">—</strong>
+            <span class="kpi-sub" id="kpi-saved">tokens saved per turn</span>
+          </article>
+          <article class="kpi" id="kpi-sec-card">
+            <span class="kpi-label">Poisoning Alerts</span>
+            <strong class="kpi-val" id="kpi-findings">—</strong>
+            <span class="kpi-sub" id="kpi-findings-sub">prompt-injection &amp; bidi scan</span>
+          </article>
+        </section>
+
+        <section class="results" aria-label="Audit workspace">
+          <div class="results-head">
+            <div class="tabs" role="tablist">
+              <button type="button" class="tab is-active" role="tab" aria-selected="true" data-tab="hogs">Token Hogs &amp; Diff</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="security">Security Findings</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="trimmed">Trimmed JSON</button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="cost">Monthly Cost</button>
+            </div>
+            <div class="results-actions">
+              <button type="button" class="btn-ghost" id="btn-copy" disabled>Copy Trimmed JSON</button>
+              <button type="button" class="btn-ghost" id="btn-download" disabled>Download .json</button>
+            </div>
+          </div>
+
+          <div class="warn-strip" id="warn-strip" hidden></div>
+
+          <div class="panel" id="panel-hogs" role="tabpanel">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Tool Name</th>
+                    <th>Before</th>
+                    <th>After</th>
+                    <th>Saved</th>
+                    <th>Share</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-hogs">
+                  <tr><td colspan="5" class="empty-cell">Pick a sample server above or paste your MCP JSON to see per-tool token rankings.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="panel" id="panel-security" role="tabpanel" hidden>
+            <div class="findings-list" id="findings-list">
+              <p class="empty-note">Run an audit to scan descriptions, defaults, enums, and keys for prompt-injection and invisible Unicode characters.</p>
+            </div>
+          </div>
+
+          <div class="panel" id="panel-trimmed" role="tabpanel" hidden>
+            <pre class="code-box" id="out-trimmed">[]</pre>
+          </div>
+
+          <div class="panel" id="panel-cost" role="tabpanel" hidden>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Model Input Price</th>
+                    <th>1,000 Turns / mo</th>
+                    <th>100,000 Turns / mo</th>
+                    <th>Est. Savings (100k turns)</th>
+                  </tr>
+                </thead>
+                <tbody id="tbody-cost">
+                  <tr><td colspan="4" class="empty-cell">Run an audit to calculate uncached monthly input cost across $1.25, $3.00, and $5.00 / 1M tokens.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section class="section" id="leaderboard">
+        <div class="section-top">
+          <div>
+            <p class="kicker">Reference Benchmark Index</p>
+            <h2>30 Popular MCP Servers Ranked by Token Tax</h2>
+            <p class="section-desc">
+              Reference benchmark profiles scaled to typical server inventories (100,000 uncached turns/mo at $3/1M input tokens). Click any server for its full SEO report or load its sample into the analyzer.
+            </p>
+          </div>
+          <div class="filter-bar">
+            <label class="sr-only" for="catalog-search">Filter MCP servers</label>
+            <input id="catalog-search" type="search" placeholder="Filter servers or category…" />
+          </div>
+        </div>
+
+        <div class="table-wrap catalog-card">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Server</th>
+                <th>Category</th>
+                <th>Tools</th>
+                <th>Est. Tokens / Turn</th>
+                <th>Mo. Cost ($3/1M)</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="tbody-catalog">
+              <tr><td colspan="6" class="empty-cell">Loading 30 MCP benchmark profiles…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="section" id="api">
+        <div class="section-top">
+          <div>
+            <p class="kicker">Permissionless x402 API</p>
+            <h2>Automate MCP audits in CI or agent routers</h2>
+            <p class="section-desc">
+              Zero accounts or API keys. Unpaid requests return standard HTTP 402 with Solana Mainnet USDC requirements (v2 <code>PAYMENT-REQUIRED</code> and v1 body) settled via PayAI facilitator.
+            </p>
+          </div>
+        </div>
+
+        <div class="api-grid">
+          <article class="api-card">
+            <div class="api-card-head">
+              <span class="method">POST</span>
+              <code>/v1/audit</code>
+              <strong>$0.002 USDC</strong>
+            </div>
+            <p>Returns full token-tax breakdown, tool rankings, monthly cost table, and prompt-injection security findings.</p>
+          </article>
+          <article class="api-card">
+            <div class="api-card-head">
+              <span class="method">POST</span>
+              <code>/v1/diet</code>
+              <strong>$0.005 USDC</strong>
+            </div>
+            <p>Returns complete audit plus trimmed <code>safe</code> or <code>aggressive</code> tool JSON and per-tool token savings diff.</p>
+          </article>
+        </div>
+
+        <div class="snippet">
+          <div class="snippet-bar">
+            <span>Probe HTTP 402 payment requirements</span>
+            <button type="button" class="btn-mini" id="btn-copy-curl">Copy</button>
+          </div>
+          <pre id="curl-sample">curl -i -X POST https://aai.wwxx.uk/v1/diet \
+  -H 'Content-Type: application/json' \
+  -d '{"mode":"safe","payload":[{"name":"search","description":"This tool allows you to search docs.","inputSchema":{"type":"object"}}]}'</pre>
+        </div>
+
+        <div class="meta-footer-bar">
+          <span>Network: <code>solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp</code></span>
+          <span>PayTo: <code>ATpt1VMaMpDFintqbfXJRXkrNrq7aTGENe63rhtZhA93</code></span>
+          <span class="spec-links">
+            <a href="/.well-known/x402.json">/.well-known/x402.json</a>
+            <a href="/openapi.json">/openapi.json</a>
+            <a href="/sitemap.xml">/sitemap.xml</a>
+          </span>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="shell footer-inner">
+        <span>MCP-Diet · Reference benchmarks + deterministic JSON trimmer · No cookies, no tracking.</span>
+        <a href="mailto:niko9188888@gmail.com">niko9188888@gmail.com</a>
+      </div>
+    </footer>
+
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>
