@@ -8,7 +8,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createApp } from "../src/server.mjs";
 import { origin, serverPage } from "../src/seo-pages.mjs";
-import { asset, network, defaultPayTo, encode } from "../src/x402.mjs";
+import {
+  asset,
+  network,
+  defaultPayTo,
+  encode,
+  baseNetwork,
+} from "../src/x402.mjs";
 import { catalog } from "../src/catalog.mjs";
 
 const decode = (value) => JSON.parse(Buffer.from(value, "base64"));
@@ -24,29 +30,40 @@ async function listen(server) {
   return "http://127.0.0.1:" + server.address().port;
 }
 const close = (server) => new Promise((resolve) => server.close(resolve));
-async function fixture(t, feePayer = defaultPayTo) {
+async function fixture(
+  t,
+  feePayer = defaultPayTo,
+  baseVersions = [1, 2],
+  basePayTo,
+) {
   const calls = [],
     logs = [];
   const mock = createServer(async (req, res) => {
     if (req.url === "/supported")
       return res.end(
         JSON.stringify({
-          kinds: [1, 2].map((v) => ({
-            scheme: "exact",
-            x402Version: v,
-            network: network[v],
-            extra: { feePayer },
-          })),
+          kinds: [
+            ...baseVersions.map((v) => ({
+              scheme: "exact",
+              x402Version: v,
+              network: baseNetwork[v],
+            })),
+            ...[1, 2].map((v) => ({
+              scheme: "exact",
+              x402Version: v,
+              network: network[v],
+              extra: { feePayer },
+            })),
+          ],
         }),
       );
     let text = "";
     for await (const chunk of req) text += chunk;
     const body = JSON.parse(text);
     calls.push({ path: req.url, ...body });
-    const id = Buffer.from(
-      body.paymentPayload.payload.transaction,
-      "base64",
-    ).toString();
+    const id =
+      body.paymentPayload.payload.authorization?.nonce ??
+      Buffer.from(body.paymentPayload.payload.transaction, "base64").toString();
     if (req.url === "/verify")
       return res.end(JSON.stringify({ isValid: id !== "invalid" }));
     if (id === "offline") {
@@ -68,6 +85,7 @@ async function fixture(t, feePayer = defaultPayTo) {
     if (server) await close(server);
     server = createApp({
       facilitator,
+      basePayTo,
       database: join(dir, "payments.sqlite"),
       logger: (line) => logs.push(line),
     });
@@ -227,17 +245,28 @@ test("strict origin and referer checks, trial quota, input bounds, anonymous met
 });
 test("discovery documents list both versions and prices", async (t) => {
   const { get } = await fixture(t);
+  const networks = ["eip155:8453", network[2], "base", "solana"];
+  const api = await (await get("/openapi.json")).json();
+  assert.deepEqual(api["x-payment"].networks, networks);
   for (const path of ["/.well-known/x402", "/.well-known/x402.json"]) {
     const doc = await (await get(path)).json();
     assert.deepEqual(doc.versions, [1, 2]);
     assert.equal(doc.asset, asset);
     assert.equal(doc.payTo, defaultPayTo);
+    assert.deepEqual(doc.networks, networks);
+    for (const resource of doc.resources) {
+      const offers = await challenge(get, resource.path);
+      assert.deepEqual(resource.accepts, offers[2].accepts);
+      assert.deepEqual(api.paths[resource.path].post["x-payment"], {
+        networks,
+        accepts: resource.accepts,
+      });
+    }
     assert.deepEqual(
       doc.resources.map((r) => r.priceUSD),
       [0.002, 0.005],
     );
   }
-  const api = await (await get("/openapi.json")).json();
   assert.deepEqual(Object.keys(api.paths), ["/v1/audit", "/v1/diet"]);
   assert.equal((await (await get("/api/health")).json()).status, "ok");
 });
@@ -250,7 +279,7 @@ async function challenge(get, path) {
   };
 }
 function signature(offers, v, id) {
-  const offer = offers[v].accepts[0];
+  const offer = offers[v].accepts.find((o) => o.network === network[v]);
   const envelope =
     v === 1
       ? { scheme: offer.scheme, network: offer.network }
@@ -263,6 +292,140 @@ function signature(offers, v, id) {
     }),
   };
 }
+function baseSignature(offers, v, edits = {}, accepted = {}) {
+  const req = offers[v].accepts[0];
+  const envelope =
+    v === 1
+      ? { scheme: "exact", network: req.network }
+      : { accepted: { ...req, ...accepted }, resource: offers[2].resource };
+  const authorization = {
+    from: "0x" + "ab".repeat(20),
+    to: req.payTo,
+    value: req.amount ?? req.maxAmountRequired,
+    nonce: "0x" + "cd".repeat(32),
+    validAfter: "0",
+    validBefore: String(Math.floor(Date.now() / 1000) + 240),
+    ...edits,
+  };
+  return {
+    [v === 1 ? "X-PAYMENT" : "PAYMENT-SIGNATURE"]: encode({
+      ...envelope,
+      x402Version: v,
+      payload: { signature: "0x" + "ab".repeat(65), authorization },
+    }),
+  };
+}
+for (const v of [1, 2])
+  for (const [path, price] of [
+    ["/v1/diet", "5000"],
+    ["/v1/audit", "2000"],
+  ]) {
+    test(
+      "Base v" +
+        v +
+        " " +
+        path +
+        " matches the correct offer and prevents concurrent and cross-version replays",
+      async (t) => {
+        const { get, calls, restart } = await fixture(t);
+        const offers = await challenge(get, path);
+        assert.deepEqual(
+          offers[v].accepts.map((o) => o.network),
+          [v === 2 ? "eip155:8453" : "base", network[v]],
+        );
+        const req = offers[v].accepts[0];
+        assert.equal(req.asset, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
+        assert.equal(req.payTo, "0x20344bB3202Dee56dF08ae513f31fCdb60107062");
+        assert.equal(req.maxTimeoutSeconds, 300);
+        assert.equal(v === 2 ? req.amount : req.maxAmountRequired, price);
+        assert.deepEqual(req.extra, { name: "USD Coin", version: "2" });
+        const pay = (version, changes) =>
+          get(path, post({ payload }, baseSignature(offers, version, changes)));
+        const responses = await Promise.all([pay(v), pay(v)]);
+        assert.deepEqual(responses.map((r) => r.status).sort(), [200, 402]);
+        const success = responses.find((r) => r.ok);
+        assert.equal(
+          decode(
+            success.headers.get(
+              v === 2 ? "payment-response" : "x-payment-response",
+            ),
+          ).network,
+          req.network,
+        );
+        const result = await success.json();
+        assert.equal((result.audit ?? result).toolCount, 2);
+        assert.equal(!!result.diet, path.endsWith("diet"));
+        assert.deepEqual(
+          calls.map((c) => c.path),
+          ["/verify", "/settle"],
+        );
+        for (const call of calls) {
+          assert.deepEqual(call.paymentRequirements, req);
+          assert.equal(call.x402Version, v);
+        }
+        await restart();
+        assert.equal(
+          (
+            await pay(3 - v, {
+              nonce: "0x" + "CD".repeat(32),
+              from: "0x" + "AB".repeat(20),
+            })
+          ).status,
+          402,
+        );
+        assert.equal(calls.length, 2);
+      },
+    );
+  }
+test("Base v2 alone stays operational without Solana fee payer or legacy support", async (t) => {
+  const recipient = "0x" + "11".repeat(20);
+  const { get } = await fixture(t, "invalid", [2], recipient);
+  const path = "/v1/audit",
+    offers = await challenge(get, path);
+  assert.deepEqual(offers[1].accepts, []);
+  assert.equal(offers[2].accepts.length, 1);
+  assert.equal(offers[2].accepts[0].payTo, recipient);
+  assert.deepEqual(
+    (await (await get("/.well-known/x402.json")).json()).networks,
+    ["eip155:8453"],
+  );
+  assert.equal(
+    (await get(path, post({ payload }, baseSignature(offers, 2)))).status,
+    200,
+  );
+});
+test("unsupported, mismatched and malformed Base offers cannot reach the facilitator", async (t) => {
+  const { get, calls } = await fixture(t);
+  const path = "/v1/diet",
+    offers = await challenge(get, path);
+  for (const headers of [
+    baseSignature(offers, 1, { value: "2000" }),
+    baseSignature(offers, 2, { to: "0x" + "22".repeat(20) }),
+    baseSignature(offers, 2, { nonce: "bad" }),
+    ...[
+      { network: "eip155:1" },
+      { network: network[2] },
+      { asset },
+      { amount: "1" },
+      { extra: { name: "USD Coin", version: "3" } },
+    ].map((fields) => baseSignature(offers, 2, {}, fields)),
+  ])
+    assert.equal((await get(path, post({ payload }, headers))).status, 402);
+  assert.equal(calls.length, 0);
+});
+test("Solana remains available without Base", async (t) => {
+  const { get } = await fixture(t, defaultPayTo, []);
+  const path = "/v1/diet",
+    offers = await challenge(get, path);
+  assert.deepEqual(
+    offers[2].accepts.map((o) => o.network),
+    [network[2]],
+  );
+  assert.equal(
+    (await get(path, post({ payload }, signature(offers, 2, "sol")))).status,
+    200,
+  );
+});
 for (const v of [1, 2])
   for (const [path, price] of [
     ["/v1/audit", "2000"],
@@ -277,7 +440,7 @@ for (const v of [1, 2])
       async (t) => {
         const { get, calls, restart } = await fixture(t);
         const offers = await challenge(get, path);
-        const req = offers[v].accepts[0];
+        const req = offers[v].accepts[1];
         assert.equal(offers[v].x402Version, v);
         assert.equal(req.network, network[v]);
         assert.equal(req.extra.feePayer, defaultPayTo);
@@ -356,8 +519,8 @@ test("payment rejection, malformed payloads, ambiguous settlement, duplicate rec
     assert.equal((await pay(id)).status, status);
   assert.equal(calls.filter((c) => c.path === "/settle").length, 4);
 });
-test("missing or invalid Solana fee payer disables settlement while trial remains available", async (t) => {
-  const { get, calls } = await fixture(t, "A".repeat(32));
+test("missing or invalid Solana fee payer without Base disables settlement while trial remains available", async (t) => {
+  const { get, calls } = await fixture(t, "A".repeat(32), []);
   assert.equal((await get("/v1/audit", post({ payload }))).status, 503);
   assert.equal((await (await get("/api/health")).json()).status, "degraded");
   assert.equal(

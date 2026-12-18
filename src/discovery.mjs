@@ -1,4 +1,4 @@
-import { asset, network } from "./x402.mjs";
+import { asset, baseAsset } from "./x402.mjs";
 import { origin } from "./seo-pages.mjs";
 const object = (properties) => ({
   type: "object",
@@ -65,19 +65,29 @@ export function discovery(path, pay) {
   const health = pay.health();
   if (path === "/api/health")
     return { status: health.healthy ? "ok" : "degraded", facilitator: health };
-  function accepts(route) {
-    return health.feePayerCached
-      ? [pay.requirements(route, 2, origin + route.path)]
-      : [];
+  if (
+    !["/.well-known/x402", "/.well-known/x402.json", "/openapi.json"].includes(
+      path,
+    )
+  )
+    return;
+  function accepts(route, version = 2) {
+    return pay.accepts(route, version, origin + route.path);
   }
+  const versions = [2, 1].filter((v) => accepts(routes[0], v).length);
+  const networks = versions.flatMap((v) =>
+    accepts(routes[0], v).map((o) => o.network),
+  );
   if (["/.well-known/x402", "/.well-known/x402.json"].includes(path)) {
     return {
       x402Version: 2,
-      versions: [1, 2],
+      versions: [...versions].reverse(),
       payTo: pay.payTo,
       asset,
+      basePayTo: pay.basePayTo,
+      baseAsset,
       decimals: 6,
-      networks: Object.values(network),
+      networks,
       resources: routes.map(({ bazaar, ...route }) => ({
         ...route,
         type: "http",
@@ -89,7 +99,6 @@ export function discovery(path, pay) {
       })),
     };
   }
-  if (path !== "/openapi.json") return;
   const key = (name) => ({ type: "apiKey", in: "header", name });
   const content = (schema) => ({ "application/json": { schema } });
   const header = { schema: { type: "string" } };
@@ -98,7 +107,7 @@ export function discovery(path, pay) {
     paths[route.path] = {
       post: {
         summary: route.description,
-        "x-payment": accepts(route)[0],
+        "x-payment": { networks, accepts: accepts(route) },
         security: [{ v2: [] }, { v1: [] }],
         requestBody: { required: true, content: content(inputSchema) },
         responses: {
@@ -123,6 +132,7 @@ export function discovery(path, pay) {
   }
   return {
     openapi: "3.1.0",
+    "x-payment": { networks },
     info: { title: "MCP-Diet", version: "1.0.0" },
     servers: [{ url: origin }],
     paths,

@@ -8,6 +8,13 @@ export const network = {
 };
 export const asset = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 export const defaultPayTo = "ATpt1VMaMpDFintqbfXJRXkrNrq7aTGENe63rhtZhA93";
+export const baseNetwork = { 1: "base", 2: "eip155:8453" };
+export const baseAsset = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
+export const defaultBasePayTo = "0x20344bB3202Dee56dF08ae513f31fCdb60107062";
+const address = (value) =>
+  typeof value === "string" &&
+  /^0x[0-9a-f]{40}$/i.test(value) &&
+  !/^0x0{40}$/i.test(value);
 export const facilitatorURL = "https://facilitator.payai.network";
 export const encode = (obj) =>
   Buffer.from(JSON.stringify(obj)).toString("base64");
@@ -47,17 +54,41 @@ export function feePayers(data) {
       (k) =>
         k.scheme === "exact" && k.x402Version === v && k.network === network[v],
     )?.extra?.feePayer;
-    if (!publicKey(fee)) throw Error("Missing Solana fee payer");
-    fees[v] = fee;
+    if (publicKey(fee)) fees[v] = fee;
   }
   return fees;
+}
+function paymentKey(payment, required, v) {
+  if (required.network === network[v]) {
+    const tx = decode(payment?.transaction);
+    return tx && tx.length <= 1232 ? hash(tx) : null;
+  }
+  // EIP-3009 nonces belong to the authorizer, independent of signature
+  // encoding, JSON key order and x402 protocol version.
+  const auth = payment?.authorization;
+  if (
+    !address(auth?.from) ||
+    !address(auth.to) ||
+    auth.to.toLowerCase() !== required.payTo.toLowerCase() ||
+    auth.value !== (required.amount ?? required.maxAmountRequired) ||
+    typeof auth.nonce !== "string" ||
+    !/^0x[0-9a-f]{64}$/i.test(auth.nonce) ||
+    typeof payment.signature !== "string" ||
+    !/^0x(?:[0-9a-f]{2})+$/i.test(payment.signature)
+  )
+    return null;
+  return hash(
+    ["eip155:8453", baseAsset, auth.from, auth.nonce].join(":").toLowerCase(),
+  );
 }
 export function payments({
   facilitator = facilitatorURL,
   payTo = defaultPayTo,
+  basePayTo = process.env.BASE_PAY_TO ?? defaultBasePayTo,
   database = ":memory:",
 } = {}) {
   if (!publicKey(payTo)) throw Error("Invalid Solana payee");
+  if (!address(basePayTo)) throw Error("Invalid Base payee");
   const db = new DatabaseSync(database);
   db.exec(
     "PRAGMA busy_timeout=3000; PRAGMA journal_mode=WAL; CREATE TABLE IF NOT EXISTS spent (id TEXT PRIMARY KEY, expires INTEGER NOT NULL); CREATE INDEX IF NOT EXISTS expiry ON spent(expires)",
@@ -67,6 +98,7 @@ export function payments({
   const used = db.prepare("SELECT id FROM spent WHERE id=?");
   const pending = new Set();
   let fees = {},
+    baseVersions = [],
     lastAttempt = 0,
     updatedAt = 0,
     healthy = false,
@@ -93,8 +125,16 @@ export function payments({
     return (refreshing ??= call("supported")
       .then((data) => {
         fees = feePayers(data);
+        baseVersions = [1, 2].filter((v) =>
+          data.kinds.some(
+            (k) =>
+              k.scheme === "exact" &&
+              k.x402Version === v &&
+              k.network === baseNetwork[v],
+          ),
+        );
         updatedAt = Date.now();
-        healthy = true;
+        healthy = Boolean(baseVersions.length || fees[1] || fees[2]);
       })
       .catch(() => {
         healthy = false;
@@ -107,15 +147,24 @@ export function payments({
   const timer = setInterval(refresh, 60000);
   timer.unref();
   const fresh = () => healthy && Date.now() - updatedAt < 600000;
-  function requirements(route, v, resource) {
-    const common = {
-      scheme: "exact",
-      network: network[v],
-      asset,
-      payTo,
-      maxTimeoutSeconds: 120,
-      extra: { feePayer: fees[v] },
-    };
+  function requirements(route, v, resource, base) {
+    const common = base
+      ? {
+          scheme: "exact",
+          network: baseNetwork[v],
+          asset: baseAsset,
+          payTo: basePayTo,
+          maxTimeoutSeconds: 300,
+          extra: { name: "USD Coin", version: "2" },
+        }
+      : {
+          scheme: "exact",
+          network: network[v],
+          asset,
+          payTo,
+          maxTimeoutSeconds: 120,
+          extra: { feePayer: fees[v] },
+        };
     return v === 2
       ? { ...common, amount: route.amount }
       : {
@@ -127,14 +176,22 @@ export function payments({
           outputSchema: route.outputSchema,
         };
   }
+  function accepts(route, v, resource) {
+    if (!fresh()) return [];
+    const offers = [];
+    if (baseVersions.includes(v))
+      offers.push(requirements(route, v, resource, true));
+    if (fees[v]) offers.push(requirements(route, v, resource, false));
+    return offers;
+  }
   async function authorize(req, res, route, resource) {
     await ready;
     if (!fresh() && Date.now() - lastAttempt >= 10000) await refresh();
-    if (!fresh()) throw new Failure(503, "No live fee payer available");
+    if (!fresh())
+      throw new Failure(503, "No supported payment network available");
     const modern = req.headers["payment-signature"],
       legacy = req.headers["x-payment"];
     const v = legacy !== undefined ? 1 : 2;
-    const required = requirements(route, v, resource);
     function deny(error) {
       const extensions = { bazaar: route.bazaar };
       const challenge = {
@@ -145,7 +202,7 @@ export function payments({
           description: route.description,
           mimeType: "application/json",
         },
-        accepts: [requirements(route, 2, resource)],
+        accepts: accepts(route, 2, resource),
         extensions,
       };
       res.setHeader("PAYMENT-REQUIRED", encode(challenge));
@@ -153,7 +210,7 @@ export function payments({
       return {
         x402Version: 1,
         error,
-        accepts: [requirements(route, 1, resource)],
+        accepts: accepts(route, 1, resource),
         extensions,
       };
     }
@@ -168,24 +225,27 @@ export function payments({
     } catch {
       return deny("Malformed payment");
     }
-    const tx = decode(payload?.payload?.transaction);
     const offer = v === 2 ? payload?.accepted : payload;
+    const required = accepts(route, v, resource).find(
+      (r) => r.network === offer?.network,
+    );
     if (
-      !tx ||
-      tx.length > 1232 ||
+      !required ||
       payload.x402Version !== v ||
-      offer?.network !== required.network ||
       offer.scheme !== "exact" ||
       (v === 2 &&
         (["asset", "amount", "payTo", "maxTimeoutSeconds"].some(
           (k) => offer[k] !== required[k],
         ) ||
-          offer.extra?.feePayer !== required.extra.feePayer ||
+          Object.entries(required.extra).some(
+            ([k, value]) => offer.extra?.[k] !== value,
+          ) ||
           (payload.resource?.url !== undefined &&
             payload.resource.url !== resource)))
     )
       return deny("Invalid payment");
-    const key = hash(tx);
+    const key = paymentKey(payload.payload, required, v);
+    if (!key) return deny("Invalid payment payload");
     prune.run(Date.now());
     if (pending.has(key) || used.get(key)) return deny("Payment already used");
     pending.add(key);
@@ -210,7 +270,11 @@ export function payments({
         !receipt.transaction.trim()
       )
         return deny("Settlement failed");
-      if (!reserve.run("tx:" + hash(receipt.transaction), expiry).changes)
+      const receiptId =
+        required.network === baseNetwork[v]
+          ? receipt.transaction.toLowerCase()
+          : receipt.transaction;
+      if (!reserve.run("tx:" + hash(receiptId), expiry).changes)
         return deny("Transaction already used");
       const value = encode(receipt);
       res.setHeader("PAYMENT-RESPONSE", value);
@@ -225,11 +289,13 @@ export function payments({
   return {
     ready,
     authorize,
-    requirements,
+    accepts,
     payTo,
+    basePayTo,
     health: () => ({
       healthy: fresh(),
-      feePayerCached: fresh(),
+      feePayerCached: fresh() && Boolean(fees[1] || fees[2]),
+      baseVersions: fresh() ? baseVersions : [],
       updatedAt: updatedAt || null,
       feePayer: fees,
     }),
