@@ -1,0 +1,368 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createServer } from "node:http";
+import { DatabaseSync } from "node:sqlite";
+import { once } from "node:events";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createApp } from "../src/server.mjs";
+import { origin, serverPage } from "../src/seo-pages.mjs";
+import { asset, network, defaultPayTo, encode } from "../src/x402.mjs";
+import { catalog } from "../src/catalog.mjs";
+
+const decode = (value) => JSON.parse(Buffer.from(value, "base64"));
+const payload = catalog[0].sampleTools;
+const post = (body, headers = {}) => ({
+  method: "POST",
+  headers: { "content-type": "application/json", ...headers },
+  body: JSON.stringify(body),
+});
+async function listen(server) {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  return "http://127.0.0.1:" + server.address().port;
+}
+const close = (server) => new Promise((resolve) => server.close(resolve));
+async function fixture(t, feePayer = defaultPayTo) {
+  const calls = [],
+    logs = [];
+  const mock = createServer(async (req, res) => {
+    if (req.url === "/supported")
+      return res.end(
+        JSON.stringify({
+          kinds: [1, 2].map((v) => ({
+            scheme: "exact",
+            x402Version: v,
+            network: network[v],
+            extra: { feePayer },
+          })),
+        }),
+      );
+    let text = "";
+    for await (const chunk of req) text += chunk;
+    const body = JSON.parse(text);
+    calls.push({ path: req.url, ...body });
+    const id = Buffer.from(
+      body.paymentPayload.payload.transaction,
+      "base64",
+    ).toString();
+    if (req.url === "/verify")
+      return res.end(JSON.stringify({ isValid: id !== "invalid" }));
+    if (id === "offline") {
+      res.writeHead(500);
+      return res.end();
+    }
+    res.end(
+      JSON.stringify({
+        success: id !== "failed",
+        transaction: id.startsWith("same") ? "same" : id,
+        network: body.paymentRequirements.network,
+      }),
+    );
+  });
+  const facilitator = await listen(mock);
+  const dir = await mkdtemp(join(tmpdir(), "diet-"));
+  let server, base;
+  async function restart() {
+    if (server) await close(server);
+    server = createApp({
+      facilitator,
+      database: join(dir, "payments.sqlite"),
+      logger: (line) => logs.push(line),
+    });
+    base = await listen(server);
+    await server.ready;
+  }
+  t.after(async () => {
+    await close(server);
+    await close(mock);
+    await rm(dir, { recursive: true, force: true });
+  });
+  await restart();
+  return {
+    database: join(dir, "payments.sqlite"),
+    calls,
+    logs,
+    restart,
+    get: (path, opts) => fetch(base + path, opts),
+  };
+}
+test("transaction and receipt hashes expire after 24 hours", async (t) => {
+  const { database, get } = await fixture(t);
+  const path = "/v1/audit";
+  const offers = await challenge(get, path);
+  const request = () =>
+    get(path, post({ payload }, signature(offers, 2, "expiry")));
+  const started = Date.now();
+  assert.equal((await request()).status, 200);
+  const db = new DatabaseSync(database);
+  try {
+    const rows = db.prepare("SELECT * FROM spent").all();
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.match(row.id, /^(tx:)?[a-f0-9]{64}$/);
+      assert.ok(
+        row.expires >= started + 86400000 &&
+          row.expires <= Date.now() + 86400000,
+      );
+    }
+    db.exec("UPDATE spent SET expires=0");
+    assert.equal((await request()).status, 200);
+  } finally {
+    db.close();
+  }
+});
+test("chunked inputs are bounded even without payment headers", async (t) => {
+  const { get } = await fixture(t);
+  async function* chunks() {
+    for (let i = 0; i < 17; i++) yield Buffer.alloc(65536, 32);
+  }
+  const res = await get("/v1/diet", {
+    method: "POST",
+    body: chunks(),
+    duplex: "half",
+  });
+  assert.equal(res.status, 413);
+});
+test("catalog, all SSR pages, canonical URLs, trial links, robots, sitemap and static files", async (t) => {
+  const { get } = await fixture(t);
+  const { servers } = await (await get("/api/catalog")).json();
+  assert.equal(new Set(servers.map((s) => s.slug)).size, 30);
+  const xml = await (await get("/sitemap.xml")).text();
+  assert.equal(xml.match(/<loc>/g).length, 31);
+  assert.ok(xml.includes("<loc>" + origin + "/</loc>"));
+  assert.ok(
+    (await (await get("/robots.txt")).text()).includes(origin + "/sitemap.xml"),
+  );
+  for (const s of servers) {
+    assert.equal(s.sampleTools, undefined);
+    const profile = await (await get("/api/catalog/" + s.slug)).json();
+    assert.ok(profile.sampleTools.length);
+    assert.equal(
+      profile.monthlyCostAt3Per1M,
+      (profile.estimatedTokens * 3) / 10,
+    );
+    const path = "/servers/" + s.slug;
+    const page = await (await get(path)).text();
+    for (const value of [
+      "Reference benchmark profile",
+      "<title>" + s.name,
+      'name="description"',
+      'rel="canonical" href="' + origin + path,
+      "/?sample=" + s.slug,
+      "/styles.css",
+      "TechArticle",
+      "SoftwareApplication",
+    ])
+      assert.ok(page.includes(value), value);
+    assert.ok(xml.includes("<loc>" + origin + path + "</loc>"));
+  }
+  assert.equal((await get("/")).status, 200);
+  for (const path of [
+    "/servers/nope",
+    "/api/catalog/nope",
+    "/src/server.mjs",
+    "/.env",
+  ])
+    assert.equal((await get(path)).status, 404);
+});
+test("dynamic HTML and JSON-LD text cannot break out", () => {
+  const attack = '</script><img src=x onerror="alert(1)">';
+  const page = serverPage({
+    ...catalog[0],
+    name: attack,
+    slug: attack,
+    category: attack,
+    bloatDrivers: [attack],
+    dietTips: [attack],
+    sampleTools: [attack],
+  });
+  assert.ok(!page.includes("<img"));
+  assert.ok(page.includes("&lt;img"));
+  assert.equal(page.match(/<\/script>/g).length, 1);
+  assert.ok(
+    JSON.parse(page.match(/ld\+json">(.*?)<\/script>/)[1]).headline.includes(
+      attack,
+    ),
+  );
+});
+test("strict origin and referer checks, trial quota, input bounds, anonymous metrics", async (t) => {
+  const { get, logs } = await fixture(t);
+  const trial = (headers, body = { slug: "github" }) =>
+    get("/api/try", post(body, headers));
+  for (const headers of [
+    {},
+    { origin: "null" },
+    { origin: origin + ".invalid" },
+    { origin: "https://evil.example", referer: origin },
+    { referer: "invalid" },
+  ])
+    assert.equal((await trial(headers)).status, 403);
+  const first = await (await trial({ referer: origin + "/foo" })).json();
+  assert.equal(first.audit.toolCount, 2);
+  assert.equal(first.diet.mode, "safe");
+  const second = await (
+    await trial({ origin }, { payload, mode: "aggressive" })
+  ).json();
+  assert.equal(second.diet.mode, "aggressive");
+  assert.equal(
+    (await trial({ origin }, { payload: "x".repeat(1048576) })).status,
+    413,
+  );
+  assert.equal((await trial({ origin }, { payload, mode: "bad" })).status, 400);
+  for (let i = 4; i < 30; i++)
+    assert.equal(
+      (await trial({ origin, "x-forwarded-for": "10.0.0." + i })).status,
+      200,
+    );
+  const limited = await trial({ origin });
+  assert.equal(limited.status, 429);
+  assert.ok(Number(limited.headers.get("retry-after")) > 0);
+  assert.ok(
+    logs.every(
+      (line) => Object.keys(JSON.parse(line)).join(",") === "route,status,ms",
+    ),
+  );
+});
+test("discovery documents list both versions and prices", async (t) => {
+  const { get } = await fixture(t);
+  for (const path of ["/.well-known/x402", "/.well-known/x402.json"]) {
+    const doc = await (await get(path)).json();
+    assert.deepEqual(doc.versions, [1, 2]);
+    assert.equal(doc.asset, asset);
+    assert.equal(doc.payTo, defaultPayTo);
+    assert.deepEqual(
+      doc.resources.map((r) => r.priceUSD),
+      [0.002, 0.005],
+    );
+  }
+  const api = await (await get("/openapi.json")).json();
+  assert.deepEqual(Object.keys(api.paths), ["/v1/audit", "/v1/diet"]);
+  assert.equal((await (await get("/api/health")).json()).status, "ok");
+});
+async function challenge(get, path) {
+  const res = await get(path, post({ payload }));
+  assert.equal(res.status, 402);
+  return {
+    1: await res.json(),
+    2: decode(res.headers.get("payment-required")),
+  };
+}
+function signature(offers, v, id) {
+  const offer = offers[v].accepts[0];
+  const envelope =
+    v === 1
+      ? { scheme: offer.scheme, network: offer.network }
+      : { accepted: offer, resource: offers[v].resource };
+  return {
+    [v === 1 ? "X-PAYMENT" : "PAYMENT-SIGNATURE"]: encode({
+      ...envelope,
+      x402Version: v,
+      payload: { transaction: Buffer.from(id).toString("base64") },
+    }),
+  };
+}
+for (const v of [1, 2])
+  for (const [path, price] of [
+    ["/v1/audit", "2000"],
+    ["/v1/diet", "5000"],
+  ]) {
+    test(
+      "x402 v" +
+        v +
+        " " +
+        path +
+        " verifies and settles once across simultaneous requests and restarts",
+      async (t) => {
+        const { get, calls, restart } = await fixture(t);
+        const offers = await challenge(get, path);
+        const req = offers[v].accepts[0];
+        assert.equal(offers[v].x402Version, v);
+        assert.equal(req.network, network[v]);
+        assert.equal(req.extra.feePayer, defaultPayTo);
+        assert.equal(req.amount ?? req.maxAmountRequired, price);
+        assert.equal(req.asset, asset);
+        const paid = () =>
+          get(path, post({ payload }, signature(offers, v, "payment")));
+        const responses = await Promise.all([paid(), paid()]);
+        assert.deepEqual(responses.map((r) => r.status).sort(), [200, 402]);
+        const success = responses.find((r) => r.ok);
+        assert.equal(
+          decode(
+            success.headers.get(
+              v === 2 ? "payment-response" : "x-payment-response",
+            ),
+          ).transaction,
+          "payment",
+        );
+        const result = await success.json();
+        assert.equal((result.audit ?? result).toolCount, 2);
+        assert.equal(Boolean(result.diet), path.endsWith("diet"));
+        assert.deepEqual(
+          calls.map((c) => c.path),
+          ["/verify", "/settle"],
+        );
+        assert.deepEqual(calls[0].paymentRequirements, req);
+        await restart();
+        assert.equal((await paid()).status, 402);
+        assert.equal(calls.length, 2);
+      },
+    );
+  }
+test("payment rejection, malformed payloads, ambiguous settlement, duplicate receipt and price binding", async (t) => {
+  const { get, calls } = await fixture(t);
+  const path = "/v1/diet",
+    offers = await challenge(get, path);
+  const pay = (id) => get(path, post({ payload }, signature(offers, 2, id)));
+  assert.equal(
+    (await get(path, post({}, signature(offers, 2, "bad-input")))).status,
+    400,
+  );
+  assert.equal(
+    (await get(path, post({ payload }, { "payment-signature": "bad" }))).status,
+    402,
+  );
+  assert.equal(
+    (
+      await get(
+        path,
+        post(
+          { payload },
+          { ...signature(offers, 1, "a"), ...signature(offers, 2, "b") },
+        ),
+      )
+    ).status,
+    402,
+  );
+  assert.equal(
+    (
+      await get(
+        "/v1/audit",
+        post({ payload }, signature(offers, 2, "wrong-route")),
+      )
+    ).status,
+    402,
+  );
+  assert.equal(calls.length, 0);
+  for (const [id, status] of [
+    ["invalid", 402],
+    ["failed", 402],
+    ["offline", 503],
+    ["offline", 402],
+    ["same1", 200],
+    ["same2", 402],
+  ])
+    assert.equal((await pay(id)).status, status);
+  assert.equal(calls.filter((c) => c.path === "/settle").length, 4);
+});
+test("missing or invalid Solana fee payer disables settlement while trial remains available", async (t) => {
+  const { get, calls } = await fixture(t, "A".repeat(32));
+  assert.equal((await get("/v1/audit", post({ payload }))).status, 503);
+  assert.equal((await (await get("/api/health")).json()).status, "degraded");
+  assert.equal(
+    (await get("/api/try", post({ payload }, { origin }))).status,
+    200,
+  );
+  assert.equal(calls.length, 0);
+});
