@@ -63,7 +63,7 @@ export const routes = [
 });
 export function discovery(path, pay) {
   const health = pay.health();
-  if (path === "/api/health")
+  if (path === "/api/health" || path === "/health")
     return { status: health.healthy ? "ok" : "degraded", facilitator: health };
   if (
     !["/.well-known/x402", "/.well-known/x402.json", "/openapi.json"].includes(

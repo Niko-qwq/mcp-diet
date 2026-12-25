@@ -15,3 +15,16 @@ Configure `ACME_EMAIL`, `ZEROSSL_EAB_KID` and `ZEROSSL_EAB_HMAC` in Caddy's envi
 - `GET /api/health` reports degraded status when payment support is unavailable. Discovery is available at `/.well-known/x402`, `/.well-known/x402.json` and `/openapi.json`.
 
 Token counts sum compact normalized tools individually. The heuristic was calibrated against cl100k_base on the included English samples. Model wrappers, caching, localization and unusual schemas can change actual usage. Scan results show the first match per rule per tool. Treat excerpts and returned schemas as untrusted text. Review trimmed output before use, especially for dialect-specific schemas, multiline instructions and aggressive truncation.
+
+## Reference pages and anonymous traffic
+
+The 24 reference scenarios in `src/benchmarks.mjs` reuse 23 catalog examples and add Vercel. Linked integration docs illustrate use cases. Counts are assumptions and examples are simplified. Compare the displayed sample JSON against the actual tools/list on your deployment. Model rates in `public/tax.js` are uncached input reference rates. The calculator uses 30 and 365 days, independently.
+
+On the host run `curl -fsS http://127.0.0.1:18120/api/internal-stats`. Only a direct literal loopback Host and socket without proxy or Origin headers can read this endpoint. Keep the reverse proxy forwarding client headers. The public URL must return 403. The JSON keys `24h`, `7d` and `total` each contain the following counters.
+
+- `pageViews` counts successful GETs for home, calculator and reference pages.
+- `benchmarkViews` is the subset for the benchmark index, details and legacy server pages.
+- `calculatorUses` counts the first interaction per calculator load via empty same-origin POST.
+- `liveTries` counts successful free trial requests including sample audits.
+
+These counts estimate human activity. User agents and prefetch headers are filtered in memory. Clients can impersonate browsers. There is no deduplication across page loads. No IP, UA, URL, payload or user identifier is stored in telemetry. The existing trial rate limiter uses separate process-local IP state. The SQLite sidecar `DATABASE.traffic.sqlite` stores totals and rolling second buckets, with hourly pruning on activity. Preserve StateDirectory and the payment DB across releases. GET /health aliases /api/health.

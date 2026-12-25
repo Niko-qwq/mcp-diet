@@ -104,6 +104,11 @@ async function fixture(
     logs,
     restart,
     get: (path, opts) => fetch(base + path, opts),
+    simulatePeerOnce(address) {
+      server.prependOnceListener("request", (req) => {
+        Object.defineProperty(req.socket, "remoteAddress", { value: address });
+      });
+    },
   };
 }
 test("transaction and receipt hashes expire after 24 hours", async (t) => {
@@ -148,7 +153,7 @@ test("catalog, all SSR pages, canonical URLs, trial links, robots, sitemap and s
   const { servers } = await (await get("/api/catalog")).json();
   assert.equal(new Set(servers.map((s) => s.slug)).size, 30);
   const xml = await (await get("/sitemap.xml")).text();
-  assert.equal(xml.match(/<loc>/g).length, 31);
+  assert.equal(xml.match(/<loc>/g).length, 57);
   assert.ok(xml.includes("<loc>" + origin + "/</loc>"));
   assert.ok(
     (await (await get("/robots.txt")).text()).includes(origin + "/sitemap.xml"),
@@ -528,4 +533,146 @@ test("missing or invalid Solana fee payer without Base disables settlement while
     200,
   );
   assert.equal(calls.length, 0);
+});
+
+test("all benchmark pages expose unique SSR metadata, samples, JSON-LD and crawlable links", async (t) => {
+  const { get } = await fixture(t);
+  const read = async (path) => {
+    const res = await get(path);
+    assert.equal(res.status, 200, path);
+    return res.text();
+  };
+  const xml = await read("/sitemap.xml");
+  const listing = await read("/benchmarks/");
+  const llms = await read("/llms.txt");
+  const full = await read("/llms-full.txt");
+  const calc = await read("/calculator");
+  assert.match(calc, /Token Tax Calculator/);
+  assert.match(calc, /Gemini 2.5 Pro/);
+  assert.match(await read("/token-tax.svg"), /<svg/);
+  assert.equal(JSON.parse(await read("/health")).status, "ok");
+  assert.match(await read("/"), /href="\/calculator"/);
+  const paths = ["/", "/calculator", "/benchmarks/"];
+  const titles = new Set(),
+    descriptions = new Set();
+  for (const slug of "github playwright notion linear slack postgres stripe supabase figma sentry cloudflare filesystem memory brave-search puppeteer google-drive jira hubspot docker kubernetes aws vercel datadog airtable".split(
+    " ",
+  )) {
+    const path = "/benchmarks/" + slug + "-mcp-server";
+    paths.push(path);
+    const page = await read(path);
+    assert.ok(listing.includes('href="' + path + '"'));
+    assert.ok(page.includes('rel="canonical" href="' + origin + path + '"'));
+    const title = page.match(/<title>([^<]+)<\/title>/)[1];
+    titles.add(title);
+    descriptions.add(page.match(/name="description" content="([^"]+)"/)[1]);
+    const graph = JSON.parse(
+      page.match(/type="application\/ld\+json">([^<]+)<\/script>/)[1],
+    )["@graph"];
+    assert.deepEqual(
+      graph.map((g) => g["@type"]),
+      ["Dataset", "SoftwareApplication", "FAQPage"],
+    );
+    assert.equal(graph[0].url, origin + path);
+    assert.equal(graph[2].mainEntity.length, 2);
+    for (const word of [
+      "curl -i",
+      "/v1/audit",
+      "/v1/diet",
+      "?servers=" + slug,
+      "?sample=" + slug,
+      "ZeroFetch",
+      "CalmDesk",
+    ])
+      assert.ok(page.includes(word), word);
+  }
+  assert.equal(titles.size, 24);
+  assert.equal(descriptions.size, 24);
+  for (const path of paths) {
+    assert.ok(xml.includes("<loc>" + origin + path + "</loc>"));
+    for (const guide of [llms, full]) assert.ok(guide.includes(origin + path));
+  }
+  assert.equal((await get("/benchmarks/unknown")).status, 404);
+  const samples = JSON.parse(await read("/api/benchmark-samples"));
+  assert.equal(Object.keys(samples).length, 24);
+  assert.equal(
+    (
+      await get(
+        "/api/try",
+        post({ payload: { tools: Object.values(samples).flat() } }, { origin }),
+      )
+    ).status,
+    200,
+  );
+});
+
+test("internal stats reject proxy access, filter bots and persist only successful actions", async (t) => {
+  const { get, restart, logs } = await fixture(t);
+  const path = "/api/internal-stats";
+  const headers = { "user-agent": "Mozilla/5.0 Safari/605.1.15", origin };
+  for (const header of [
+    "x-forwarded-for",
+    "forwarded",
+    "x-forwarded-proto",
+    "via",
+    "x-real-ip",
+    "origin",
+  ]) {
+    assert.equal(
+      (await get(path, { headers: { [header]: "127.0.0.1" } })).status,
+      403,
+    );
+  }
+  for (const agent of ["PayAPI Market", "Googlebot", "curl/8"]) {
+    const agentHeaders = { ...headers, "user-agent": agent };
+    await get("/calculator", { headers: agentHeaders });
+    await get("/api/calculator-use", { method: "POST", headers: agentHeaders });
+    await get("/api/try", post({ slug: "github" }, agentHeaders));
+  }
+  await get("/", { headers, method: "HEAD" });
+  await get("/", { headers: { ...headers, "sec-purpose": "prefetch" } });
+  await get("/calculator?servers=confidential", { headers });
+  await get("/benchmarks/", { headers });
+  await get("/benchmarks/github-mcp-server", { headers });
+  await get("/token-tax.svg", { headers });
+  assert.equal(
+    (await get("/api/calculator-use", { method: "POST", headers })).status,
+    204,
+  );
+  assert.equal(
+    (
+      await get("/api/calculator-use", {
+        method: "POST",
+        headers: { ...headers, origin: "https://example.com" },
+      })
+    ).status,
+    403,
+  );
+  assert.equal(
+    (await get("/api/try", post({ slug: "vercel" }, headers))).status,
+    200,
+  );
+  await get("/api/try", post({ slug: "missing" }, headers));
+  await restart();
+  const response = await get(path);
+  assert.equal(response.status, 200);
+  const result = await response.json();
+  for (const key of ["24h", "7d", "total"])
+    assert.deepEqual(result[key], {
+      pageViews: 3,
+      benchmarkViews: 2,
+      liveTries: 1,
+      calculatorUses: 1,
+    });
+  assert.doesNotMatch(logs.join(""), /Safari|confidential/);
+});
+
+test("internal stats HTTP denies a non-loopback socket even with a loopback Host", async (t) => {
+  const { get, simulatePeerOnce } = await fixture(t);
+  simulatePeerOnce("192.0.2.10");
+  const res = await get("/api/internal-stats", {
+    headers: { connection: "close" },
+  });
+  assert.equal(res.status, 403);
+  assert.deepEqual(await res.json(), { error: "Forbidden" });
 });

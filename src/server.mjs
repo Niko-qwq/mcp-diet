@@ -12,8 +12,19 @@ import {
 import { diet } from "./diet.mjs";
 import { profileFor, summaries } from "./catalog.mjs";
 import { origin, robots, serverPage, sitemap } from "./seo-pages.mjs";
+import { pages, llms } from "./reference-pages.mjs";
+import { benchmarks, bySlug } from "./benchmarks.mjs";
+import { traffic, isVisitor, directLocal } from "./traffic.mjs";
 import { payments } from "./x402.mjs";
 import { discovery, routes } from "./discovery.mjs";
+
+const samples = Object.fromEntries(
+  benchmarks.map((p) => [p.slug, p.sampleTools]),
+);
+const guides = new Map([
+  ["/llms.txt", llms(false)],
+  ["/llms-full.txt", llms(true)],
+]);
 
 async function readBody(req) {
   let size = 0;
@@ -100,6 +111,10 @@ export function createApp({
 } = {}) {
   const pay = payments(paymentOptions);
   const limit = limiter(trustProxy);
+  const db = paymentOptions.database;
+  const stats = traffic(
+    db && db !== ":memory:" ? db + ".traffic.sqlite" : ":memory:",
+  );
   const server = createServer(
     { requestTimeout: 15000, headersTimeout: 10000 },
     async (req, res) => {
@@ -125,18 +140,54 @@ export function createApp({
       }
       try {
         const path = req.url.split("?")[0];
-        if (req.method === "GET" || req.method === "HEAD") {
+        const read = req.method === "GET" || req.method === "HEAD";
+        if (path === "/api/internal-stats") {
+          metric = path;
+          if (!directLocal(req)) throw new Failure(403, "Forbidden");
+          if (!read) throw new Failure(405, "GET required");
+          return send(200, stats.snapshot());
+        }
+        function count(event) {
+          if (isVisitor(req.headers)) stats.record(event);
+        }
+        if (path === "/api/calculator-use") {
+          metric = path;
+          if (req.method !== "POST") throw new Failure(405, "POST required");
+          requireOrigin(req, siteOrigin);
+          if (
+            req.headers["transfer-encoding"] ||
+            Number(req.headers["content-length"] ?? 0) !== 0
+          )
+            throw new Failure(400, "Empty body required");
+          count("calculatorUses");
+          res.writeHead(204);
+          return res.end();
+        }
+        if (read) {
+          function page(html, benchmark = false) {
+            if (req.method === "GET")
+              count(benchmark ? "benchmarkViews" : "pageViews");
+            return send(200, html, "text/html");
+          }
+          if (pages.has(path)) {
+            metric = path;
+            return page(pages.get(path), path.startsWith("/benchmarks/"));
+          }
+          if (guides.has(path))
+            return send(200, guides.get(path), "text/plain");
+          if (path === "/api/benchmark-samples") return send(200, samples);
           if (path === "/api/catalog") {
             metric = path;
             return send(200, { servers: summaries });
           }
           const match = path.match(/^\/(api\/catalog|servers)\/([a-z0-9-]+)$/);
           if (match) {
-            const profile = profileFor(match[2]);
+            const profile =
+              profileFor(match[2]) ??
+              (match[1] === "api/catalog" && bySlug.get(match[2]));
             if (!profile) throw new Failure(404, "Unknown server");
             metric = path;
-            if (match[1] === "servers")
-              return send(200, serverPage(profile), "text/html");
+            if (match[1] === "servers") return page(serverPage(profile), true);
             return send(200, profile);
           }
           if (path === "/robots.txt") return send(200, robots, "text/plain");
@@ -154,6 +205,7 @@ export function createApp({
             const bytes = await readFile(
               new URL("../public" + file, import.meta.url),
             );
+            if (file === "/index.html") return page(bytes);
             return send(200, bytes, mime);
           }
         }
@@ -179,7 +231,7 @@ export function createApp({
         const body = parseBody(bytes);
         let payload = body?.payload ?? body;
         if (trial && body?.slug !== undefined) {
-          const profile = profileFor(body.slug);
+          const profile = profileFor(body.slug) ?? bySlug.get(body.slug);
           if (!profile) throw new Failure(404, "Unknown server");
           payload = profile.sampleTools;
         }
@@ -193,6 +245,7 @@ export function createApp({
           const challenge = await pay.authorize(req, res, route, origin + path);
           if (challenge) return send(402, challenge);
         }
+        if (trial) count("liveTries");
         send(200, result);
       } catch (error) {
         req.resume();
@@ -214,6 +267,7 @@ export function createApp({
     },
   );
   server.on("close", () => {
+    stats.close();
     limit.close();
     pay.close();
   });

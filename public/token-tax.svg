@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" width="1200" height="630" role="img" aria-labelledby="title">
+<title id="title">MCP-Diet — MCP Token Tax Calculator and Benchmarks</title>
+<rect width="1200" height="630" fill="#fbfbf9"/>
+<g font-family="Helvetica,Arial,sans-serif" fill="#111317" font-weight="bold">
+<text x="80" y="110" font-size="43">MCP-Diet</text>
+<text x="1120" y="106" text-anchor="end" font-size="28" fill="#15803d">aai.wwxx.uk</text>
+<path d="M80 155H1120" stroke="#111317" stroke-width="5"/>
+<text x="76" y="298" font-size="106" letter-spacing="-4">MCP Token Tax</text>
+<text x="80" y="378" font-size="48">Calculator + 24 server benchmarks</text>
+<rect x="80" y="450" width="1040" height="36" rx="6"/>
+<rect x="80" y="512" width="706" height="36" rx="6" fill="#15803d"/>
+</g></svg>

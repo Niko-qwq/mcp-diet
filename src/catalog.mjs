@@ -304,7 +304,7 @@ const scenarios = [
     "Expose crawling separately from single page scraping",
   ],
 ];
-function sample(spec) {
+export function sample(spec) {
   const [name, key, ...words] = spec.split(" ");
   const intent = words.join(" ");
   const field =

@@ -6,22 +6,23 @@
     <title>MCP-Diet — MCP Tool Token-Tax Benchmark, Poisoning Scanner &amp; Schema Trimmer</title>
     <meta
       name="description"
-      content="Audit MCP server tool schemas for hidden context token tax and prompt-injection poisoning, trim bloated JSON safely, browse 30 popular MCP benchmarks, or call the x402 Solana USDC API."
+      content="Audit MCP server tool schemas for hidden context token tax and prompt-injection poisoning, trim bloated JSON safely, browse 30 popular MCP benchmarks, or call the x402 Base and Solana USDC API."
     />
     <link rel="canonical" href="https://aai.wwxx.uk/" />
+    <meta property="og:image" content="https://aai.wwxx.uk/token-tax.svg" />
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://aai.wwxx.uk/" />
     <meta property="og:site_name" content="MCP-Diet" />
     <meta property="og:title" content="MCP-Diet — Cut Your MCP Context Token Tax &amp; Scan Tool Poisoning" />
     <meta
       property="og:description"
-      content="Paste any MCP tools/list JSON to measure per-turn token cost, detect hidden prompt injections, and trim bloated schemas. Includes 30 server benchmarks and a native x402 Solana USDC API."
+      content="Paste any MCP tools/list JSON to measure per-turn token cost, detect hidden prompt injections, and trim bloated schemas. Includes 30 server benchmarks and a native x402 Base and Solana USDC API."
     />
     <meta name="twitter:card" content="summary" />
     <meta name="twitter:title" content="MCP-Diet — MCP Token-Tax Analyzer &amp; x402 API" />
     <meta
       name="twitter:description"
-      content="Free MCP schema token-tax auditor, tool-poisoning scanner, and lossless trimmer, plus pay-per-call x402 Solana USDC endpoints."
+      content="Free MCP schema token-tax auditor, tool-poisoning scanner, and safe-mode trimmer, plus pay-per-call x402 Base and Solana USDC endpoints."
     />
     <link rel="stylesheet" href="/styles.css" />
     <script type="application/ld+json">
@@ -33,7 +34,7 @@
         "applicationCategory": "DeveloperApplication",
         "operatingSystem": "Web",
         "isAccessibleForFree": true,
-        "description": "MCP tool schema token-tax analyzer, prompt-injection scanner, and lossless schema trimmer with 30 reference server benchmarks and x402 Solana USDC APIs.",
+        "description": "MCP tool schema token-tax analyzer, prompt-injection scanner, and safe-mode schema trimmer with 30 reference server benchmarks and x402 Base and Solana USDC APIs.",
         "offers": {
           "@type": "Offer",
           "price": "0.002",
@@ -52,7 +53,9 @@
         </a>
         <nav class="nav" aria-label="Primary">
           <a href="#analyzer">Analyzer</a>
-          <a href="#leaderboard">30 Benchmarks</a>
+          <a href="/calculator">Calculator</a>
+          <a href="/benchmarks/">Benchmarks</a>
+          <a href="#leaderboard">Leaderboard</a>
           <a href="#api">x402 API</a>
           <a href="/.well-known/x402.json">x402.json</a>
           <a href="/openapi.json">OpenAPI</a>
@@ -70,11 +73,12 @@
             </p>
             <h1>Stop paying an invisible token tax on every MCP turn.</h1>
             <p class="lead">
-              Every connected MCP server injects its full tool JSON into your prompt on every single turn.
+              Clients that send full MCP tool lists on every turn can add thousands of input tokens.
               Paste a <code>tools/list</code> payload below to inspect token hogs, catch hidden
-              <strong>tool poisoning</strong>, and export a slimmer schema — free in your browser or via
-              <strong>x402 Solana USDC</strong>.
+              <strong>tool poisoning</strong>, and export a slimmer schema — free via Live Try or via
+              <strong>x402 Base and Solana USDC</strong>.
             </p>
+            <p><a href="/calculator">Calculate your team’s token tax</a> · <a href="/benchmarks/">Compare 24 servers</a></p>
           </div>
           <aside class="nutrition-card" aria-label="Quick summary">
             <div class="nutrition-head">CONTEXT FACTS</div>
@@ -254,7 +258,7 @@
             <p class="kicker">Permissionless x402 API</p>
             <h2>Automate MCP audits in CI or agent routers</h2>
             <p class="section-desc">
-              Zero accounts or API keys. Unpaid requests return standard HTTP 402 with Solana Mainnet USDC requirements (v2 <code>PAYMENT-REQUIRED</code> and v1 body) settled via PayAI facilitator.
+              Zero accounts or API keys. Unpaid requests return standard HTTP 402 with Base and Solana Mainnet USDC requirements (v2 <code>PAYMENT-REQUIRED</code> and v1 body) settled via PayAI facilitator.
             </p>
           </div>
         </div>
@@ -302,7 +306,11 @@
 
     <footer class="footer">
       <div class="shell footer-inner">
-        <span>MCP-Diet · Reference benchmarks + deterministic JSON trimmer · No cookies, no tracking.</span>
+        <span>MCP-Diet · Reference benchmarks + deterministic JSON trimmer · Anonymous counts · No cookies.</span>
+        <a href="/calculator">Token tax calculator</a>
+        <a href="/benchmarks/">Benchmarks</a>
+        <a href="https://zero.wwxx.uk">ZeroFetch</a>
+        <a href="https://zero.wwxx.uk/calmdesk/">CalmDesk</a>
         <a href="mailto:niko9188888@gmail.com">niko9188888@gmail.com</a>
       </div>
     </footer>

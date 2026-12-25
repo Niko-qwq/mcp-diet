@@ -304,7 +304,17 @@ async function init() {
 
     const params = new URLSearchParams(window.location.search);
     const sampleSlug = params.get("sample");
-    if (sampleSlug) {
+    if (params.has("stack")) {
+      const chosen = new Set(params.get("stack").split(","));
+      const response = await fetch("/api/benchmark-samples");
+      const tools = Object.entries(await response.json())
+        .filter(([slug]) => chosen.has(slug))
+        .flatMap(([, sample]) => sample);
+      if (tools.length) {
+        schemaInput.value = JSON.stringify({ tools }, null, 2);
+        await runAudit({ payload: { tools }, mode: getMode() });
+      }
+    } else if (sampleSlug) {
       await loadSlugSample(sampleSlug);
     }
   } catch {
